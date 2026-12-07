@@ -19,7 +19,9 @@ internal class BloomFontProvider : IDisposable
 	public BloomFontProvider()
 	{
 		var tekoFontAsset = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(x => x.name == "Teko-Medium SDF");
-		var bloomFontShader = Resources.FindObjectsOfTypeAll<Shader>().FirstOrDefault(x => x.name == "TextMeshPro/Distance Field");
+		var shaders = Resources.FindObjectsOfTypeAll<Shader>();
+		var bloomFontShader = shaders.FirstOrDefault(x => x.name == "TextMeshPro/Mobile/Distance Field")
+			?? shaders.FirstOrDefault(x => x.name == "TextMeshPro/Distance Field");
 
 		if (tekoFontAsset == null)
 		{

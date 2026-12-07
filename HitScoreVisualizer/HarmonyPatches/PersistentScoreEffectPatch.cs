@@ -24,30 +24,38 @@ internal class PersistentScoreEffectPatch
 	 * setting in HitScoreVisualizer is enabled
 	 */
 
-	public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) => new CodeMatcher(instructions)
-		.MatchStartForward(
-			new CodeMatch(OpCodes.Ldloc_S),
-			new CodeMatch(OpCodes.Callvirt, GetNoTextsAndHuds),
-			new CodeMatch(),
-			new CodeMatch(),
-			new CodeMatch(OpCodes.Callvirt, GetZenMode),
-			new CodeMatch(OpCodes.Brtrue)
-		)
-		.ThrowIfInvalid("Couldn't find match for if (!playerSpecificSettings.noTextsAndHuds && !gameplayModifiers.zenMode)")
-		// remove everything in the if statement but the last "Brtrue"; we will use that to check our delegate result and end the if statement
-		.RemoveInstructions(5)
-		.Insert(new List<CodeInstruction>
-		{
-			new(OpCodes.Ldloc_S, 4), // load PlayerSpecificSettings
-			new(OpCodes.Ldloc_S, 5), // load GameplayModifiers
-			Transpilers.EmitDelegate<Func<PlayerSpecificSettings, GameplayModifiers, bool>>(
-				((playerSpecificSettings, gameplayModifiers) =>
-					!gameplayModifiers.zenMode && (!playerSpecificSettings.noTextsAndHuds || Plugin.Config.OverrideNoTextsAndHuds)))
-		})
-		.MatchForward(useEnd: false,
-			new CodeMatch(OpCodes.Brtrue)
-		)
-		// replace the "Brtrue" with "Brfalse" because we're using a single bool check instead of &&
-		.SetOpcodeAndAdvance(OpCodes.Brfalse)
-		.InstructionEnumeration();
+	public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+	{
+		var matcher = new CodeMatcher(instructions)
+			.MatchStartForward(
+				new CodeMatch(i => i.IsLdloc()),
+				new CodeMatch(OpCodes.Callvirt, GetNoTextsAndHuds),
+				new CodeMatch(i => i.opcode == OpCodes.Brtrue || i.opcode == OpCodes.Brtrue_S),
+				new CodeMatch(i => i.IsLdloc()),
+				new CodeMatch(OpCodes.Callvirt, GetZenMode),
+				new CodeMatch(i => i.opcode == OpCodes.Brtrue || i.opcode == OpCodes.Brtrue_S)
+			)
+			.ThrowIfInvalid("Couldn't find match for if (!playerSpecificSettings.noTextsAndHuds && !gameplayModifiers.zenMode)");
+
+		// Reuse the game's own local loads so we don't depend on local variable indices
+		var loadPlayerSpecificSettings = matcher.Instruction.Clone();
+		var loadGameplayModifiers = matcher.InstructionAt(3).Clone();
+		var labels = matcher.Instruction.ExtractLabels();
+
+		return matcher
+			// remove everything in the if statement but the last "Brtrue"; we will use that to check our delegate result and end the if statement
+			.RemoveInstructions(5)
+			.Insert(new List<CodeInstruction>
+			{
+				loadPlayerSpecificSettings.WithLabels(labels),
+				loadGameplayModifiers,
+				Transpilers.EmitDelegate<Func<PlayerSpecificSettings, GameplayModifiers, bool>>(
+					((playerSpecificSettings, gameplayModifiers) =>
+						!gameplayModifiers.zenMode && (!playerSpecificSettings.noTextsAndHuds || Plugin.Config.OverrideNoTextsAndHuds)))
+			})
+			.Advance(3)
+			// replace the "Brtrue" with "Brfalse" because we're using a single bool check instead of &&
+			.SetOpcodeAndAdvance(OpCodes.Brfalse)
+			.InstructionEnumeration();
+	}
 }
