@@ -29,6 +29,11 @@ internal class FlyingScoreEffectPatch : IAffinity
 		};
 
 		var (text, color) = config.Judge(in judgmentDetails);
+		// Since 1.46 the game renders cached number meshes with the TMP component disabled,
+		// and tints them through a _FaceColor property block. HSV renders real TMP text instead,
+		// so make sure the text component is on and no stale property block overrides our tint.
+		__instance._text.enabled = true;
+		__instance._text.renderer.SetPropertyBlock(EmptyPropertyBlock);
 		__instance._text.text = text;
 		__instance._color = color;
 		__instance._cutScoreBuffer = cutScoreBuffer;
@@ -57,6 +62,21 @@ internal class FlyingScoreEffectPatch : IAffinity
 
 		return false;
 	}
+
+	// 1.46 changed ManualUpdate to tint via a MaterialPropertyBlock (_FaceColor) and leave the vertex
+	// color white. HSV's font material doesn't take that tint, so judgments showed up white.
+	// Restore the pre-1.46 behaviour: tint through the TMP vertex color.
+	[AffinityPrefix]
+	[AffinityPatch(typeof(FlyingScoreEffect), nameof(FlyingScoreEffect.ManualUpdate))]
+	internal bool ManualUpdate(FlyingScoreEffect __instance, float t)
+	{
+		var color = __instance._color with { a = __instance._color.a * __instance._fadeAnimationCurve.Evaluate(t) * __instance._colorAMultiplier };
+		__instance._text.color = color;
+		__instance._maxCutDistanceScoreIndicator.color = color;
+		return false;
+	}
+
+	private static readonly MaterialPropertyBlock EmptyPropertyBlock = new();
 
 	[AffinityPrefix]
 	[AffinityPatch(typeof(FlyingScoreEffect), nameof(FlyingScoreEffect.HandleCutScoreBufferDidChange))]
